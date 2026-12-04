@@ -193,6 +193,7 @@ wheels = [
 ]
 
 [[package]]
+<<<<<<< HEAD
 name = "attrs"
 version = "26.1.0"
 source = { registry = "https://pypi.org/simple" }
@@ -232,6 +233,8 @@ css = [
 ]
 
 [[package]]
+=======
+>>>>>>> 4c0358a60b1d98edc134ac0107052885eebfbe71
 name = "certifi"
 version = "2026.11.20"
 source = { registry = "https://pypi.org/simple" }
@@ -241,6 +244,7 @@ wheels = [
 ]
 
 [[package]]
+<<<<<<< HEAD
 name = "cffi"
 version = "2.1.1"
 source = { registry = "https://pypi.org/simple" }
@@ -507,6 +511,8 @@ wheels = [
 ]
 
 [[package]]
+=======
+>>>>>>> 4c0358a60b1d98edc134ac0107052885eebfbe71
 name = "colorama"
 version = "0.4.6"
 source = { registry = "https://pypi.org/simple" }
@@ -538,10 +544,15 @@ name = "complex-networks-vehicles"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
+<<<<<<< HEAD
     { name = "dataframe-image" },
     { name = "datashader" },
     { name = "geopandas" },
     { name = "ipykernel" },
+=======
+    { name = "country-converter" },
+    { name = "geopandas" },
+>>>>>>> 4c0358a60b1d98edc134ac0107052885eebfbe71
     { name = "ipywidgets" },
     { name = "jinja2" },
     { name = "matplotlib" },
@@ -550,20 +561,29 @@ dependencies = [
     { name = "numpy" },
     { name = "pandas" },
     { name = "plotly" },
+<<<<<<< HEAD
     { name = "pycountry" },
     { name = "pycountry-convert" },
     { name = "pyzmq" },
     { name = "scikit-learn" },
+=======
+    { name = "pyproj" },
+>>>>>>> 4c0358a60b1d98edc134ac0107052885eebfbe71
     { name = "scipy" },
     { name = "seaborn" },
 ]
 
 [package.metadata]
 requires-dist = [
+<<<<<<< HEAD
     { name = "dataframe-image", specifier = ">=0.2.7" },
     { name = "datashader", specifier = ">=0.18.2" },
     { name = "geopandas", specifier = ">=1.2.0" },
     { name = "ipykernel", specifier = ">=7.4.0" },
+=======
+    { name = "country-converter", specifier = ">=1.3.2" },
+    { name = "geopandas", specifier = ">=1.2.0" },
+>>>>>>> 4c0358a60b1d98edc134ac0107052885eebfbe71
     { name = "ipywidgets", specifier = ">=8.1.9" },
     { name = "jinja2", specifier = ">=3.1.6" },
     { name = "matplotlib", specifier = ">=3.11.2" },
@@ -572,10 +592,14 @@ requires-dist = [
     { name = "numpy", specifier = ">=2.5.5" },
     { name = "pandas", specifier = ">=3.1.1" },
     { name = "plotly", specifier = ">=7.2.0" },
+<<<<<<< HEAD
     { name = "pycountry", specifier = ">=26.2.16" },
     { name = "pycountry-convert", specifier = ">=0.7.2" },
     { name = "pyzmq", specifier = ">=27.3.0" },
     { name = "scikit-learn", specifier = ">=1.8.0" },
+=======
+    { name = "pyproj", specifier = ">=3.8.0" },
+>>>>>>> 4c0358a60b1d98edc134ac0107052885eebfbe71
     { name = "scipy", specifier = ">=1.18.1" },
     { name = "seaborn", specifier = ">=0.13.2" },
 ]
@@ -1186,6 +1210,23 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/7a/05/e5499c8b762387d83926bf0389e8fff888c9bf6e7af30566a8527bc12f4a/ipykernel-7.4.0.tar.gz", hash = "sha256:4330114d22b9b33575b2c7c68753fc8faabbbcfbc60b0cdff9f14dd4ce63742f", size = 192731, upload-time = "2026-09-29T16:33:11.468Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a5/f8/8b5c10c7f36ab5a3b5c4703669e5b14e44e98782b58e535dd30670e8799a/ipykernel-7.4.0-py3-none-any.whl", hash = "sha256:a6757f790ddc5a6006b813d82da1a9dbb65b3a00f2b6607df776418c6566ec1c", size = 123184, upload-time = "2026-09-29T16:33:09.612Z" },
+]
+
+[[package]]
+name = "geopandas"
+version = "1.2.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+    { name = "packaging" },
+    { name = "pandas" },
+    { name = "pyogrio" },
+    { name = "pyproj" },
+    { name = "shapely" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/d3/6b/079d42d468f6537b0e8ba04ad411d53fe6b03070801e5b85328b01d28772/geopandas-1.2.0.tar.gz", hash = "sha256:72425b0dec1b77122b1e00f72c2b3b91f320cf0331ae236d37e26865e8808628", size = 337713, upload-time = "2026-09-28T15:53:57.721Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c7/26/10e1061c79b388621b7bae46fcd4942a8c62f960018adf4c38719e9e91ac/geopandas-1.2.0-py3-none-any.whl", hash = "sha256:948fd57df4f713697d5cce149333c0e4714965320c9f5ffa411666c577962eba", size = 368068, upload-time = "2026-09-28T15:53:55.62Z" },
 ]
 
 [[package]]
@@ -2247,7 +2288,7 @@ name = "pexpect"
 version = "4.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "ptyprocess", marker = "sys_platform != 'emscripten' and sys_platform != 'win32'" },
+    { name = "ptyprocess" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/42/92/cc564bf6381ff43ce1f4d06852fc19a2f11d180f23dc32d9588bee2f149d/pexpect-4.9.0.tar.gz", hash = "sha256:ee7d41123f3c9911050ea2c2dac107568dc43b2d3b0c7557a33212c398ead30f", size = 166450, upload-time = "2023-11-25T09:07:26.339Z" }
 wheels = [
@@ -2715,6 +2756,7 @@ wheels = [
 ]
 
 [[package]]
+<<<<<<< HEAD
 name = "pytest"
 version = "9.2.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2757,6 +2799,8 @@ wheels = [
 ]
 
 [[package]]
+=======
+>>>>>>> 4c0358a60b1d98edc134ac0107052885eebfbe71
 name = "python-dateutil"
 version = "4.0.0"
 source = { registry = "https://pypi.org/simple" }
@@ -3170,6 +3214,7 @@ wheels = [
 ]
 
 [[package]]
+<<<<<<< HEAD
 name = "soupsieve"
 version = "4.1.3"
 source = { registry = "https://pypi.org/simple" }
@@ -3179,6 +3224,8 @@ wheels = [
 ]
 
 [[package]]
+=======
+>>>>>>> 4c0358a60b1d98edc134ac0107052885eebfbe71
 name = "stack-data"
 version = "0.6.3"
 source = { registry = "https://pypi.org/simple" }

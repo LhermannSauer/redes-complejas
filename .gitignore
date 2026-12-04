@@ -5,6 +5,7 @@ build/
 dist/
 wheels/
 notes/
+data/
 *.egg-info
 
 # Virtual environments
