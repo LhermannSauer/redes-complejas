@@ -1,0 +1,386 @@
+{# Plantilla de Branca/Folium para el mapa mensual. #}
+{% macro header(this, kwargs) %}
+<style>
+  body, body .leaflet-container { background: #081620; }
+  .trade-panel {
+    position: absolute; z-index: 1000; color: #f2f7fa; background: #0c1c28ed;
+    border: 1px solid #304a5c; border-radius: 12px; padding: 12px 15px;
+    font: 13px/1.4 system-ui, sans-serif; box-sizing: border-box;
+  }
+  .trade-heading { top: 12px; left: 12px; pointer-events: none; }
+  .trade-heading h1 { font-size: clamp(17px, 3vw, 25px); margin: 0; letter-spacing: -.03em; }
+  .trade-heading p, .trade-detail { color: #bdcfd9; margin: 2px 0 0; }
+  .trade-controls { bottom: 15px; left: 12px; right: 12px; }
+  .trade-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .trade-row button {
+    background: #dcf1ff; color: #081620; border: 0; border-radius: 6px;
+    padding: 7px 11px; font-weight: 700; cursor: pointer;
+  }
+  .trade-date { font-size: 19px; font-variant-numeric: tabular-nums; }
+  .trade-slider { width: 100%; accent-color: #83cef3; display: block; margin: 5px 0 3px; }
+  .trade-legend { display: flex; flex-wrap: wrap; gap: 4px 11px; color: #d9e5ec; }
+  .trade-legend span { white-space: nowrap; }
+  .trade-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; }
+  .trade-spark { display: block; width: 100%; height: 25px; margin-top: 4px; }
+  .trade-flow-canvas { position: absolute; inset: 0; z-index: 450; pointer-events: none; }
+  .trade-settings { margin-top: 7px; }
+  .trade-settings summary { cursor: pointer; width: fit-content; color: #bde7fb; }
+  .trade-settings-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 8px 14px; margin-top: 7px;
+  }
+  .trade-settings label { display: flex; flex-direction: column; }
+  .trade-settings input { width: 100%; accent-color: #83cef3; }
+  .trade-credit { position: absolute; right: 15px; bottom: 0; z-index: 1000; color: #bdcfd9; font: 10px system-ui; }
+</style>
+{% endmacro %}
+
+{% macro html(this, kwargs) %}
+<aside class="trade-panel trade-heading">
+  <h1>El comercio mundial de autos</h1>
+  <p>HS 8703 · pulsos del exportador al destino</p>
+</aside>
+<section class="trade-panel trade-controls" id="{{this.get_name()}}">
+  <div class="trade-row">
+    <button type="button" data-play>Reproducir</button>
+    <button type="button" data-reset>Reiniciar</button>
+    <strong class="trade-date" data-date></strong>
+    <strong data-total></strong>
+  </div>
+  <div class="trade-detail" data-detail></div>
+  <svg class="trade-spark" viewBox="0 0 600 25" preserveAspectRatio="none"
+       role="img" aria-label="Evolución del valor mensual en el grafo filtrado">
+    <path data-history fill="none" stroke="#83cef3" stroke-width="1.4" vector-effect="non-scaling-stroke"></path>
+    <line data-cursor y1="0" y2="25" stroke="#fff" stroke-width="1.3" vector-effect="non-scaling-stroke"></line>
+  </svg>
+  <input class="trade-slider" type="range" min="0" value="0" step="1" aria-label="Mes del mapa" data-slider>
+  <div class="trade-legend" aria-label="Bloque económico del exportador" data-legend></div>
+  <details class="trade-settings">
+    <summary>Ajustes visuales</summary>
+    <div class="trade-settings-grid" data-settings></div>
+  </details>
+</section>
+<small class="trade-credit">UN Comtrade · límites Natural Earth</small>
+{% endmacro %}
+
+{% macro script(this, kwargs) %}
+(() => {
+  const map = {{this._parent.get_name()}};
+  const panel = document.getElementById("{{this.get_name()}}");
+  const find = key => panel.querySelector("[data-" + key + "]");
+  const frames = {{this.frames | tojson}};
+  const routes = {{this.routes | tojson}};
+  const colors = {{this.colors | tojson}};
+  const duration = {{this.duration | tojson}};
+  const appearance = {{this.appearance | tojson}};
+  const dynamics = {{this.trade_dynamics | tojson}};
+  const play = find("play");
+  const slider = find("slider");
+  const hitAreas = L.layerGroup().addTo(map);
+  const addCanvas = () => {
+    const layer = L.DomUtil.create("canvas", "trade-flow-canvas", map.getContainer());
+    layer.setAttribute("aria-hidden", "true");
+    return layer;
+  };
+  const background = addCanvas();
+  const canvas = addCanvas();
+  const backdrop = background.getContext("2d");
+  const ctx = canvas.getContext("2d");
+  const monthlyValues = frames.map(frame => new Map(frame.active));
+  const maxValue = Math.max(1, ...frames.map(f => f.active[0]?.[1] || 0));
+  const monthMs = duration / frames.length;
+  const logScale = usd => Math.min(1, Math.log1p(usd / 5e6) / Math.log1p(dynamics.reference / 5e6));
+  const flowSpeed = usd => dynamics.minimum + (dynamics.maximum - dynamics.minimum) * logScale(usd);
+  const glowLevel = usd => dynamics.enabled ? logScale(usd) ** dynamics.gamma : 1.65 * Math.sqrt(usd / maxValue);
+  const cumulative = [];
+  if (dynamics.enabled) {
+    cumulative.push(new Float64Array(routes.length));
+    for (let i = 1; i < frames.length; i++) {
+      const previous = cumulative[i - 1], row = new Float64Array(routes.length);
+      for (let id = 0; id < routes.length; id++) {
+        const a = flowSpeed(monthlyValues[i - 1].get(id) || 0);
+        const b = flowSpeed(monthlyValues[i].get(id) || 0);
+        row[id] = previous[id] + monthMs * (a + b) / 2;
+      }
+      cumulative.push(row);
+    }
+  }
+  const maxTotal = Math.max(1, ...frames.map(f => f.total || 0));
+  const number = new Intl.NumberFormat("es-AR", {maximumFractionDigits: 1});
+  const usd = value => "USD " + number.format(value / 1e9) + " mil millones";
+  const x = i => 600 * i / Math.max(1, frames.length - 1);
+  let active = 0;
+  let playing = false;
+  let animationId = 0;
+  let offset = 0;
+  let started = 0;
+  let projected = [];
+  let secondsShown = 0;
+  const sprites = new Map();
+  let ballsByFrame = [];
+
+  function allocateBalls() {
+    ballsByFrame = frames.map(frame => {
+      const selected = frame.active.slice(0, appearance.balls);
+      const minimum = selected.length ? Math.floor(appearance.balls / selected.length) : 0;
+      const extra = selected.length ? appearance.balls % selected.length : 0;
+      return new Map(selected.map(([id], rank) => [id, minimum + Number(rank < extra)]));
+    });
+  }
+  allocateBalls();
+
+  const controls = [
+    ["glow", "Intensidad del brillo", 0, 3, .05],
+    ["balls", "Bolas por mes", 0, 160, 1],
+    ["scale", "Grosor y tamaño", .25, 2.5, .05],
+    ["travel", dynamics.enabled ? "Segundos base por recorrido" : "Segundos por recorrido", .25, 5, .05],
+    ["background", "Opacidad del fondo", 0, .5, .01]
+  ];
+  for (const [key, title, min, max, step] of controls) {
+    const wrapper = document.createElement("label");
+    const caption = document.createElement("span");
+    const input = document.createElement("input");
+    input.type = "range";
+    input.min = Math.min(min, appearance[key]);
+    input.max = Math.max(max, appearance[key]);
+    input.step = step;
+    input.value = appearance[key];
+    input.dataset.appearance = key;
+    input.setAttribute("aria-label", title);
+    const updateCaption = () => {
+      caption.textContent = title + " · " + number.format(appearance[key]);
+    };
+    updateCaption();
+    input.addEventListener("input", () => {
+      appearance[key] = Number(input.value);
+      updateCaption();
+      if (key === "balls") {
+        allocateBalls();
+        render(active);
+      }
+      if (key === "scale" || key === "background") drawBackground();
+      drawFlow(secondsShown);
+    });
+    wrapper.append(caption, input);
+    find("settings").append(wrapper);
+  }
+
+  L.control.zoom({position: "topright"}).addTo(map);
+  slider.max = frames.length - 1;
+  let path = "";
+  for (const [i, frame] of frames.entries()) {
+    if (frame.total === null) continue;
+    const cmd = i && frames[i - 1].total !== null ? "L" : "M";
+    path += cmd + x(i) + "," + (24 - 22 * frame.total / maxTotal) + " ";
+  }
+  find("history").setAttribute("d", path);
+  for (const [name, color] of Object.entries(colors)) {
+    const item = document.createElement("span");
+    const dot = document.createElement("i");
+    dot.style.backgroundColor = color;
+    item.append(dot, name === "Unassigned" ? "Sin bloque" : name);
+    find("legend").append(item);
+  }
+
+  function glowSprite(color) {
+    if (sprites.has(color)) return sprites.get(color);
+    const sprite = document.createElement("canvas");
+    sprite.width = sprite.height = 64;
+    const pen = sprite.getContext("2d");
+    const gradient = pen.createRadialGradient(32, 32, 0, 32, 32, 32);
+    gradient.addColorStop(0, "#ffffff");
+    gradient.addColorStop(.13, color);
+    gradient.addColorStop(.3, color + "bb");
+    gradient.addColorStop(.62, color + "44");
+    gradient.addColorStop(1, color + "00");
+    pen.fillStyle = gradient;
+    pen.fillRect(0, 0, 64, 64);
+    sprites.set(color, sprite);
+    return sprite;
+  }
+
+  function project() {
+    const size = map.getSize();
+    const pixelRatio = Math.min(2, window.devicePixelRatio || 1);
+    for (const [layer, pen] of [[background, backdrop], [canvas, ctx]]) {
+      layer.width = Math.round(size.x * pixelRatio);
+      layer.height = Math.round(size.y * pixelRatio);
+      layer.style.width = size.x + "px";
+      layer.style.height = size.y + "px";
+      pen.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+      pen.lineCap = pen.lineJoin = "round";
+    }
+    projected = routes.map(route => {
+      const path = new Path2D();
+      const steps = [];
+      let length = 0;
+      for (const segment of route.segments) {
+        const points = segment.map(point => map.latLngToContainerPoint(point));
+        path.moveTo(points[0].x, points[0].y);
+        for (let i = 1; i < points.length; i++) {
+          const from = points[i - 1], to = points[i];
+          path.lineTo(to.x, to.y);
+          const distance = from.distanceTo(to);
+          if (distance > 0) {
+            steps.push({from, to, start: length, end: length + distance});
+            length += distance;
+          }
+        }
+      }
+      return {path, steps, length, color: route.color, sprite: glowSprite(route.color)};
+    });
+    drawBackground();
+    drawFlow(secondsShown);
+  }
+
+  function drawBackground() {
+    const size = map.getSize();
+    backdrop.clearRect(0, 0, size.x, size.y);
+    backdrop.globalAlpha = appearance.background;
+    backdrop.lineWidth = .75 * appearance.scale;
+    for (const route of projected) {
+      backdrop.strokeStyle = route.color;
+      backdrop.stroke(route.path);
+    }
+  }
+
+  function drawFlow(elapsed) {
+    secondsShown = elapsed;
+    const size = map.getSize();
+    ctx.clearRect(0, 0, size.x, size.y);
+    const position = Math.min(frames.length - 1, elapsed * frames.length / duration);
+    const i = Math.floor(position);
+    const blend = position - i;
+    const j = Math.min(i + 1, frames.length - 1);
+    const current = monthlyValues[i], next = monthlyValues[j];
+    const currentBalls = ballsByFrame[i], nextBalls = ballsByFrame[j];
+    const lit = [];
+
+    for (const id of new Set([...currentBalls.keys(), ...nextBalls.keys()])) {
+      const route = projected[id];
+      const here = currentBalls.get(id) || 0, there = nextBalls.get(id) || 0;
+      const usdHere = current.get(id) || 0, usdThere = next.get(id) || 0;
+      const from = here ? Math.sqrt(usdHere / maxValue) * (1 - blend) : 0;
+      const to = there ? Math.sqrt(usdThere / maxValue) * blend : 0;
+      if (from + to > 0 && route.length > 0) lit.push({id, route, here, there, from, to, usdHere, usdThere});
+    }
+    lit.sort((a, b) => a.from + a.to - b.from - b.to);
+    for (const {route, from, to} of lit) {
+      const strength = from + to;
+      ctx.strokeStyle = route.color;
+      ctx.globalAlpha = Math.min(.67, .72 * strength);
+      ctx.lineWidth = (.75 + 3.4 * strength) * appearance.scale;
+      ctx.stroke(route.path);
+    }
+    ctx.globalCompositeOperation = "lighter";
+    for (const {id, route, here, there, from, to, usdHere, usdThere} of lit) {
+      const count = Math.max(here, there);
+      let phaseTime = elapsed;
+      if (dynamics.enabled) {
+        const withinMonth = elapsed - i * monthMs;
+        const startRate = flowSpeed(usdHere);
+        const endRate = flowSpeed(usdThere);
+        // Integrate linearly interpolated speed so a new month does not reset the pulse.
+        phaseTime = cumulative[i][id] + withinMonth * (startRate + (endRate - startRate) * blend / 2);
+      }
+      const cycle = phaseTime / (1000 * appearance.travel) + id * .61803398875;
+      const glowHere = glowLevel(usdHere) * (1 - blend);
+      const glowThere = glowLevel(usdThere) * blend;
+      for (let ball = 0; ball < count; ball++) {
+        const strength = (ball < here ? from : 0) + (ball < there ? to : 0);
+        if (strength <= 0) continue;
+        const ballOffset = dynamics.enabled ? ball * .38196601125 : ball / count;
+        const phase = (cycle + ballOffset) % 1;
+        const distance = phase * route.length;
+        const step = route.steps.find(step => step.end >= distance);
+        if (!step) continue;
+        const part = (distance - step.start) / (step.end - step.start);
+        const px = step.from.x + (step.to.x - step.from.x) * part;
+        const py = step.from.y + (step.to.y - step.from.y) * part;
+        const radius = (3 + 9 * strength) * appearance.scale;
+        const envelope = Math.min(1, phase * 14, (1 - phase) * 14);
+        const glow = (ball < here ? glowHere : 0) + (ball < there ? glowThere : 0);
+        ctx.globalAlpha = Math.min(1, glow * appearance.glow) * envelope;
+        ctx.drawImage(route.sprite, px - radius, py - radius, 2 * radius, 2 * radius);
+      }
+    }
+    ctx.globalCompositeOperation = "source-over";
+    ctx.globalAlpha = 1;
+  }
+
+  function render(i) {
+    active = i;
+    const frame = frames[i];
+    slider.value = i;
+    slider.setAttribute("aria-valuetext", frame.month);
+    find("date").textContent = frame.month;
+    find("total").textContent = frame.total === null ? "Mes sin datos" : usd(frame.total);
+    const coverage = frame.total ? number.format(100 * frame.displayed / frame.total) + " % del valor" : "sin valor registrado";
+    const pulseRoutes = ballsByFrame[i];
+    find("detail").textContent = pulseRoutes.size + " rutas con pulsos · " +
+      frame.active.length + " de " + frame.count + " seleccionadas · " + coverage + " seleccionado";
+    for (const attr of ["x1", "x2"]) find("cursor").setAttribute(attr, x(i));
+    hitAreas.clearLayers();
+    for (const [id, value] of [...frame.active].reverse()) {
+      if (!pulseRoutes.has(id)) continue;
+      const route = routes[id];
+      const label = document.createElement("span");
+      label.textContent = route.origin + " → " + route.destination + " · " + usd(value);
+      if (dynamics.enabled) {
+        label.textContent += " · velocidad ×" + number.format(flowSpeed(value)) +
+          " · brillo " + number.format(100 * Math.min(1, glowLevel(value) * appearance.glow)) + " %";
+      }
+      L.polyline(route.segments, {
+        opacity: 0, weight: 8
+      }).bindTooltip(label, {sticky: true}).addTo(hitAreas);
+    }
+  }
+
+  function pause() {
+    if (playing) offset = Math.min(duration, performance.now() - started);
+    playing = false;
+    cancelAnimationFrame(animationId);
+    play.textContent = offset >= duration ? "Repetir" : "Reproducir";
+  }
+  function tick(now) {
+    const elapsed = Math.min(duration, now - started);
+    const i = Math.min(frames.length - 1, Math.floor(elapsed * frames.length / duration));
+    if (i !== active) render(i);
+    drawFlow(elapsed);
+    if (elapsed < duration) animationId = requestAnimationFrame(tick);
+    else pause();
+  }
+  play.addEventListener("click", () => {
+    if (playing) return pause();
+    if (offset >= duration) {
+      offset = 0;
+      render(0);
+      drawFlow(0);
+    }
+    started = performance.now() - offset;
+    playing = true;
+    play.textContent = "Pausar";
+    animationId = requestAnimationFrame(tick);
+  });
+  find("reset").addEventListener("click", () => {
+    pause();
+    offset = 0;
+    play.textContent = "Reproducir";
+    render(0);
+    drawFlow(0);
+  });
+  slider.addEventListener("input", () => {
+    pause();
+    offset = Number(slider.value) * duration / frames.length;
+    play.textContent = "Reproducir";
+    render(Number(slider.value));
+    drawFlow(offset);
+  });
+  render(0);
+  map.fitBounds([[-57, -179], [79, 179]], {
+    paddingTopLeft: [14, 86], paddingBottomRight: [14, panel.offsetHeight + 18]
+  });
+  map.on("move zoom resize", project);
+  project();
+})();
+{% endmacro %}
