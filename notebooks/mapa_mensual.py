@@ -8,6 +8,7 @@ from pathlib import Path
 import folium
 import geopandas as gpd
 import pandas as pd
+import pycountry
 from branca.element import MacroElement, Template
 from pyproj import Geod
 
@@ -95,15 +96,17 @@ def mapa_exportaciones_mensuales(
         ]
         located = [(u, v, usd) for u, v, usd in edges
                    if u in coords and v in coords and coords[u] != coords[v]]
-        selected = sorted(located, key=lambda edge: (-edge[2], edge[0], edge[1]))[:top]
+        ranked = sorted(located, key=lambda edge: (-edge[2], edge[0], edge[1]))
+        selected = ranked[:top]
         active = []
-        for origin, destination, value in selected:
+        for origin, destination, value in ranked if velocidad_por_valor else selected:
             key = (origin, destination)
             if key not in route_ids:
                 route_ids[key] = len(routes)
                 bloc = blocs.get(origin, "Unassigned")
                 routes.append({
                     "origin": origin, "destination": destination,
+                    "originBloc": bloc, "destinationBloc": blocs.get(destination, "Unassigned"),
                     "color": colors[bloc],
                     "segments": _trayectoria(coords[origin], coords[destination], geod),
                 })
@@ -113,7 +116,7 @@ def mapa_exportaciones_mensuales(
         frames.append({"month": str(month), "total": total if graph is not None else None,
                        "count": len(edges), "displayed": displayed, "active": active})
         summary.append({"mes": str(month), "aristas": len(edges), "geolocalizables": len(located),
-                        "visibles": len(active), "usd_grafo": total if graph is not None else None,
+                        "visibles": len(selected), "usd_grafo": total if graph is not None else None,
                         "usd_visible": displayed})
 
     world_map = folium.Map(tiles=None, crs="EPSG3857", zoom_start=2, min_zoom=1,
@@ -141,6 +144,12 @@ def mapa_exportaciones_mensuales(
     animation.trade_dynamics = {
         "enabled": velocidad_por_valor, "reference": usd_referencia,
         "minimum": velocidad_minima, "maximum": velocidad_maxima, "gamma": gamma_luz,
+        "top": top,
+    }
+    countries = {iso for origin, destination in route_ids for iso in (origin, destination)}
+    animation.country_names = {
+        iso: getattr(pycountry.countries.get(alpha_3=iso), "name", iso)
+        for iso in sorted(countries)
     }
     world_map.add_child(animation)
     figure = folium.Figure(height="680px")

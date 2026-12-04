@@ -31,6 +31,10 @@
   }
   .trade-settings label { display: flex; flex-direction: column; }
   .trade-settings input { width: 100%; accent-color: #83cef3; }
+  .trade-settings select {
+    color: #f2f7fa; background: #112a39; border: 1px solid #496478;
+    border-radius: 4px; min-width: 0; padding: 4px;
+  }
   .trade-credit { position: absolute; right: 15px; bottom: 0; z-index: 1000; color: #bdcfd9; font: 10px system-ui; }
 </style>
 {% endmacro %}
@@ -59,6 +63,12 @@
     <summary>Ajustes visuales</summary>
     <div class="trade-settings-grid" data-settings></div>
   </details>
+  {% if this.trade_dynamics.enabled %}
+  <details class="trade-settings">
+    <summary>Filtros de rutas</summary>
+    <div class="trade-settings-grid" data-filters></div>
+  </details>
+  {% endif %}
 </section>
 <small class="trade-credit">UN Comtrade · límites Natural Earth</small>
 {% endmacro %}
@@ -74,6 +84,7 @@
   const duration = {{this.duration | tojson}};
   const appearance = {{this.appearance | tojson}};
   const dynamics = {{this.trade_dynamics | tojson}};
+  const countryNames = {{this.country_names | tojson}};
   const play = find("play");
   const slider = find("slider");
   const hitAreas = L.layerGroup().addTo(map);
@@ -93,7 +104,8 @@
   const flowSpeed = usd => dynamics.minimum + (dynamics.maximum - dynamics.minimum) * logScale(usd);
   const glowLevel = usd => dynamics.enabled ? logScale(usd) ** dynamics.gamma : 1.65 * Math.sqrt(usd / maxValue);
   const cumulative = [];
-  if (dynamics.enabled) {
+  function integrateSpeed() {
+    cumulative.length = 0;
     cumulative.push(new Float64Array(routes.length));
     for (let i = 1; i < frames.length; i++) {
       const previous = cumulative[i - 1], row = new Float64Array(routes.length);
@@ -105,9 +117,12 @@
       cumulative.push(row);
     }
   }
+  if (dynamics.enabled) integrateSpeed();
   const maxTotal = Math.max(1, ...frames.map(f => f.total || 0));
   const number = new Intl.NumberFormat("es-AR", {maximumFractionDigits: 1});
-  const usd = value => "USD " + number.format(value / 1e9) + " mil millones";
+  const usd = value => value < 1e9
+    ? "USD " + number.format(value / 1e6) + " millones"
+    : "USD " + number.format(value / 1e9) + " mil millones";
   const x = i => 600 * i / Math.max(1, frames.length - 1);
   let active = 0;
   let playing = false;
@@ -118,10 +133,14 @@
   let secondsShown = 0;
   const sprites = new Map();
   let ballsByFrame = [];
+  let visibleByFrame = frames.map(frame => frame.active.slice(0, dynamics.top));
+  let matchingByFrame = frames.map(frame => frame.active);
+  let visibleIds = new Set(visibleByFrame.flatMap(edges => edges.map(([id]) => id)));
+  let focus = {country: "", bloc: "", direction: "both"};
 
   function allocateBalls() {
-    ballsByFrame = frames.map(frame => {
-      const selected = frame.active.slice(0, appearance.balls);
+    ballsByFrame = visibleByFrame.map(edges => {
+      const selected = edges.slice(0, appearance.balls);
       const minimum = selected.length ? Math.floor(appearance.balls / selected.length) : 0;
       const extra = selected.length ? appearance.balls % selected.length : 0;
       return new Map(selected.map(([id], rank) => [id, minimum + Number(rank < extra)]));
@@ -136,33 +155,88 @@
     ["travel", dynamics.enabled ? "Segundos base por recorrido" : "Segundos por recorrido", .25, 5, .05],
     ["background", "Opacidad del fondo", 0, .5, .01]
   ];
-  for (const [key, title, min, max, step] of controls) {
+  if (dynamics.enabled) controls.push(
+    ["reference", "Saturación (millones USD)", 50, 5000, 50, dynamics, 1e6],
+    ["minimum", "Velocidad mínima ×", .1, 5, .05, dynamics],
+    ["maximum", "Velocidad máxima ×", .1, 5, .05, dynamics],
+    ["gamma", "Contraste del brillo", .3, 4, .1, dynamics]
+  );
+  for (const [key, title, min, max, step, options = appearance, units = 1] of controls) {
     const wrapper = document.createElement("label");
     const caption = document.createElement("span");
     const input = document.createElement("input");
     input.type = "range";
-    input.min = Math.min(min, appearance[key]);
-    input.max = Math.max(max, appearance[key]);
+    input.min = Math.min(min, options[key] / units);
+    input.max = Math.max(max, options[key] / units);
     input.step = step;
-    input.value = appearance[key];
+    input.value = options[key] / units;
     input.dataset.appearance = key;
     input.setAttribute("aria-label", title);
     const updateCaption = () => {
-      caption.textContent = title + " · " + number.format(appearance[key]);
+      caption.textContent = title + " · " + number.format(input.valueAsNumber);
     };
     updateCaption();
-    input.addEventListener("input", () => {
-      appearance[key] = Number(input.value);
+    const affectsSpeed = ["reference", "minimum", "maximum"].includes(key);
+    const update = () => {
+      options[key] = input.valueAsNumber * units;
+      if (key === "minimum") options[key] = Math.min(options[key], dynamics.maximum);
+      if (key === "maximum") options[key] = Math.max(options[key], dynamics.minimum);
+      input.value = options[key] / units;
       updateCaption();
+      if (affectsSpeed) integrateSpeed();
       if (key === "balls") {
         allocateBalls();
-        render(active);
       }
+      if (["balls", "glow", "gamma"].includes(key) || affectsSpeed) render(active);
       if (key === "scale" || key === "background") drawBackground();
       drawFlow(secondsShown);
-    });
+    };
+    input.addEventListener("input", affectsSpeed ? updateCaption : update);
+    if (affectsSpeed) input.addEventListener("change", update);
     wrapper.append(caption, input);
     find("settings").append(wrapper);
+  }
+
+  function updateFocus() {
+    const match = (code, bloc) => (!focus.country || code === focus.country) && (!focus.bloc || bloc === focus.bloc);
+    matchingByFrame = frames.map(frame => frame.active.filter(([id]) => {
+      const route = routes[id];
+      const origin = match(route.origin, route.originBloc);
+      const destination = match(route.destination, route.destinationBloc);
+      if (focus.direction === "out") return origin;
+      if (focus.direction === "in") return destination;
+      return origin || destination;
+    }));
+    visibleByFrame = matchingByFrame.map(edges => edges.slice(0, dynamics.top));
+    visibleIds = new Set(visibleByFrame.flatMap(edges => edges.map(([id]) => id)));
+    allocateBalls();
+    render(active);
+    drawBackground();
+    drawFlow(secondsShown);
+  }
+
+  if (dynamics.enabled) {
+    const countryOptions = Object.entries(countryNames)
+      .map(([iso, name]) => [iso, name + " (" + iso + ")"])
+      .sort((a, b) => a[1].localeCompare(b[1], "es"));
+    const blocOptions = Object.keys(colors)
+      .map(bloc => [bloc, bloc === "Unassigned" ? "Sin bloque" : bloc]);
+    for (const [key, title, options] of [
+      ["country", "País", [["", "Todos"], ...countryOptions]],
+      ["bloc", "Bloque económico", [["", "Todos"], ...blocOptions]],
+      ["direction", "Sentido", [["both", "Entradas y salidas"], ["out", "Solo exportaciones"], ["in", "Solo importaciones"]]]
+    ]) {
+      const label = document.createElement("label");
+      const select = document.createElement("select");
+      select.dataset.focus = key;
+      for (const [value, text] of options) select.add(new Option(text, value));
+      select.addEventListener("change", () => {
+        focus[key] = select.value;
+        updateFocus();
+      });
+      label.append(title, select);
+      find("filters").append(label);
+    }
   }
 
   L.control.zoom({position: "topright"}).addTo(map);
@@ -238,7 +312,8 @@
     backdrop.clearRect(0, 0, size.x, size.y);
     backdrop.globalAlpha = appearance.background;
     backdrop.lineWidth = .75 * appearance.scale;
-    for (const route of projected) {
+    for (const id of visibleIds) {
+      const route = projected[id];
       backdrop.strokeStyle = route.color;
       backdrop.stroke(route.path);
     }
@@ -314,14 +389,18 @@
     slider.value = i;
     slider.setAttribute("aria-valuetext", frame.month);
     find("date").textContent = frame.month;
-    find("total").textContent = frame.total === null ? "Mes sin datos" : usd(frame.total);
-    const coverage = frame.total ? number.format(100 * frame.displayed / frame.total) + " % del valor" : "sin valor registrado";
+    find("total").textContent = frame.total === null ? "Mes sin datos" : "Total de la red · " + usd(frame.total);
+    const selected = visibleByFrame[i];
+    const displayed = selected.reduce((sum, route) => sum + route[1], 0);
+    const coverage = frame.total ? number.format(100 * displayed / frame.total) + " % del total de la red" : "sin valor registrado";
     const pulseRoutes = ballsByFrame[i];
-    find("detail").textContent = pulseRoutes.size + " rutas con pulsos · " +
-      frame.active.length + " de " + frame.count + " seleccionadas · " + coverage + " seleccionado";
+    const totalLinks = focus.country || focus.bloc ? matchingByFrame[i].length : frame.count;
+    find("detail").textContent = selected.length
+      ? pulseRoutes.size + " rutas con pulsos · " + selected.length + " de " + totalLinks + " seleccionadas · " + coverage
+      : "Sin rutas para este mes y filtro";
     for (const attr of ["x1", "x2"]) find("cursor").setAttribute(attr, x(i));
     hitAreas.clearLayers();
-    for (const [id, value] of [...frame.active].reverse()) {
+    for (const [id, value] of [...selected].reverse()) {
       if (!pulseRoutes.has(id)) continue;
       const route = routes[id];
       const label = document.createElement("span");
