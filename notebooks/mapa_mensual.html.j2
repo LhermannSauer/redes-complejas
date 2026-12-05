@@ -10,7 +10,7 @@
   .trade-heading { top: 12px; left: 12px; pointer-events: none; }
   .trade-heading h1 { font-size: clamp(17px, 3vw, 25px); margin: 0; letter-spacing: -.03em; }
   .trade-heading p, .trade-detail { color: #bdcfd9; margin: 2px 0 0; }
-  .trade-controls { bottom: 15px; left: 12px; right: 12px; }
+  .trade-controls { bottom: 15px; left: 12px; right: 12px; max-height: 70%; overflow-y: auto; }
   .trade-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .trade-row button {
     background: #dcf1ff; color: #081620; border: 0; border-radius: 6px;
@@ -35,6 +35,9 @@
     color: #f2f7fa; background: #112a39; border: 1px solid #496478;
     border-radius: 4px; min-width: 0; padding: 4px;
   }
+  .trade-settings input[type="number"] { width: 5em; }
+  .trade-removed { margin-top: 6px; }
+  .trade-removed button { padding: 3px 7px; }
   .trade-credit { position: absolute; right: 15px; bottom: 0; z-index: 1000; color: #bdcfd9; font: 10px system-ui; }
 </style>
 {% endmacro %}
@@ -68,6 +71,28 @@
     <summary>Filtros de rutas</summary>
     <div class="trade-settings-grid" data-filters></div>
   </details>
+  <details class="trade-settings">
+    <summary>Retiro de países y colores</summary>
+    <div class="trade-settings-grid">
+      <label>Colorear por
+        <select data-color-mode>
+          <option value="bloc">Bloques económicos</option>
+          <option value="louvain">Louvain · {{this.communities.year}}</option>
+        </select>
+      </label>
+      <label>País a retirar <select data-remove-country></select></label>
+      <label>Cantidad al azar
+        <input type="number" min="1" step="1" value="3" data-random-count>
+      </label>
+    </div>
+    <div class="trade-row trade-removed">
+      <button type="button" data-remove>Retirar país</button>
+      <button type="button" data-random>Retirar al azar</button>
+      <button type="button" data-restore>Restaurar todos</button>
+    </div>
+    <div class="trade-row trade-removed" data-removed></div>
+  </details>
+  <div class="trade-detail" role="status" data-removal-impact></div>
   {% endif %}
 </section>
 <small class="trade-credit">UN Comtrade · límites Natural Earth</small>
@@ -81,6 +106,8 @@
   const frames = {{this.frames | tojson}};
   const routes = {{this.routes | tojson}};
   const colors = {{this.colors | tojson}};
+  const communities = {{this.communities | tojson}};
+  const world = {{this.world_layer_name}};
   const duration = {{this.duration | tojson}};
   const appearance = {{this.appearance | tojson}};
   const dynamics = {{this.trade_dynamics | tojson}};
@@ -137,6 +164,12 @@
   let matchingByFrame = frames.map(frame => frame.active);
   let visibleIds = new Set(visibleByFrame.flatMap(edges => edges.map(([id]) => id)));
   let focus = {country: "", bloc: "", direction: "both"};
+  let colorMode = "bloc";
+  const removed = new Set();
+  let impactByFrame = [];
+  const communityOf = iso => communities.membership[iso] || "Sin comunidad";
+  const routeColor = route => colorMode === "louvain"
+    ? communities.colors[communityOf(route.origin)] : route.color;
 
   function allocateBalls() {
     ballsByFrame = visibleByFrame.map(edges => {
@@ -199,14 +232,25 @@
 
   function updateFocus() {
     const match = (code, bloc) => (!focus.country || code === focus.country) && (!focus.bloc || bloc === focus.bloc);
-    matchingByFrame = frames.map(frame => frame.active.filter(([id]) => {
-      const route = routes[id];
-      const origin = match(route.origin, route.originBloc);
-      const destination = match(route.destination, route.destinationBloc);
-      if (focus.direction === "out") return origin;
-      if (focus.direction === "in") return destination;
-      return origin || destination;
-    }));
+    impactByFrame = [];
+    matchingByFrame = frames.map(frame => {
+      const impact = {count: 0, value: 0};
+      const matching = frame.active.filter(([id, value]) => {
+        const route = routes[id];
+        if (removed.has(route.origin) || removed.has(route.destination)) {
+          impact.count++;
+          impact.value += value;
+          return false;
+        }
+        const origin = match(route.origin, route.originBloc);
+        const destination = match(route.destination, route.destinationBloc);
+        if (focus.direction === "out") return origin;
+        if (focus.direction === "in") return destination;
+        return origin || destination;
+      });
+      impactByFrame.push(impact);
+      return matching;
+    });
     visibleByFrame = matchingByFrame.map(edges => edges.slice(0, dynamics.top));
     visibleIds = new Set(visibleByFrame.flatMap(edges => edges.map(([id]) => id)));
     allocateBalls();
@@ -237,6 +281,68 @@
       label.append(title, select);
       find("filters").append(label);
     }
+    const countryToRemove = find("remove-country");
+    countryToRemove.add(new Option("Elegí un país", ""));
+    for (const [iso, name] of countryOptions) countryToRemove.add(new Option(name, iso));
+    find("random-count").max = countryOptions.length;
+    find("remove").disabled = true;
+    countryToRemove.addEventListener("change", () => {
+      find("remove").disabled = !countryToRemove.value;
+    });
+
+    function applyRemoval() {
+      const list = find("removed");
+      list.replaceChildren();
+      for (const iso of [...removed].sort()) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = iso + " ×";
+        button.setAttribute("aria-label", "Restaurar " + countryNames[iso]);
+        button.addEventListener("click", () => {
+          removed.delete(iso);
+          applyRemoval();
+        });
+        list.append(button);
+      }
+      for (const option of countryToRemove.options) option.disabled = removed.has(option.value);
+      countryToRemove.value = "";
+      find("remove").disabled = true;
+      find("restore").disabled = removed.size === 0;
+      styleCountries();
+      updateFocus();
+    }
+    find("restore").disabled = true;
+    find("remove").addEventListener("click", () => {
+      if (countryToRemove.value) removed.add(countryToRemove.value);
+      applyRemoval();
+    });
+    find("random").addEventListener("click", () => {
+      const activeCountries = new Set();
+      for (const [id] of frames[active].active) {
+        const {origin, destination} = routes[id];
+        if (removed.has(origin) || removed.has(destination)) continue;
+        activeCountries.add(origin);
+        activeCountries.add(destination);
+      }
+      const pool = [...activeCountries];
+      const count = Math.min(pool.length, Math.max(0, Math.trunc(find("random-count").valueAsNumber || 0)));
+      for (let i = 0; i < count; i++) {
+        const pick = i + Math.floor(Math.random() * (pool.length - i));
+        [pool[i], pool[pick]] = [pool[pick], pool[i]];
+        removed.add(pool[i]);
+      }
+      applyRemoval();
+    });
+    find("restore").addEventListener("click", () => {
+      removed.clear();
+      applyRemoval();
+    });
+    find("color-mode").addEventListener("change", event => {
+      colorMode = event.target.value;
+      styleCountries();
+      drawLegend();
+      project();
+    });
   }
 
   L.control.zoom({position: "topright"}).addTo(map);
@@ -248,13 +354,30 @@
     path += cmd + x(i) + "," + (24 - 22 * frame.total / maxTotal) + " ";
   }
   find("history").setAttribute("d", path);
-  for (const [name, color] of Object.entries(colors)) {
-    const item = document.createElement("span");
-    const dot = document.createElement("i");
-    dot.style.backgroundColor = color;
-    item.append(dot, name === "Unassigned" ? "Sin bloque" : name);
-    find("legend").append(item);
+  function styleCountries() {
+    world.setStyle(({properties}) => {
+      const excluded = removed.has(properties.iso_a3);
+      const fill = colorMode === "louvain"
+        ? communities.colors[communityOf(properties.iso_a3)] : colors[properties.bloc];
+      return {
+        fillColor: excluded ? "#081620" : fill, fillOpacity: excluded ? .1 : .26,
+        color: excluded ? "#e78576" : "#496478", weight: excluded ? 1.25 : .55
+      };
+    });
   }
+  function drawLegend() {
+    const legend = find("legend");
+    legend.replaceChildren();
+    const palette = colorMode === "louvain" ? communities.colors : colors;
+    for (const [name, color] of Object.entries(palette)) {
+      const item = document.createElement("span");
+      const dot = document.createElement("i");
+      dot.style.backgroundColor = color;
+      item.append(dot, name === "Unassigned" ? "Sin bloque" : name);
+      legend.append(item);
+    }
+  }
+  drawLegend();
 
   function glowSprite(color) {
     if (sprites.has(color)) return sprites.get(color);
@@ -301,7 +424,8 @@
           }
         }
       }
-      return {path, steps, length, color: route.color, sprite: glowSprite(route.color)};
+      const color = routeColor(route);
+      return {path, steps, length, color, sprite: glowSprite(color)};
     });
     drawBackground();
     drawFlow(secondsShown);
@@ -394,10 +518,16 @@
     const displayed = selected.reduce((sum, route) => sum + route[1], 0);
     const coverage = frame.total ? number.format(100 * displayed / frame.total) + " % del total de la red" : "sin valor registrado";
     const pulseRoutes = ballsByFrame[i];
-    const totalLinks = focus.country || focus.bloc ? matchingByFrame[i].length : frame.count;
+    const totalLinks = removed.size || focus.country || focus.bloc ? matchingByFrame[i].length : frame.count;
     find("detail").textContent = selected.length
       ? pulseRoutes.size + " rutas con pulsos · " + selected.length + " de " + totalLinks + " seleccionadas · " + coverage
       : "Sin rutas para este mes y filtro";
+    if (dynamics.enabled) {
+      const impact = impactByFrame[i];
+      find("removal-impact").textContent = removed.size
+        ? removed.size + " países retirados · " + impact.count + " rutas geolocalizadas omitidas este mes · " + usd(impact.value)
+        : "";
+    }
     for (const attr of ["x1", "x2"]) find("cursor").setAttribute(attr, x(i));
     hitAreas.clearLayers();
     for (const [id, value] of [...selected].reverse()) {
@@ -405,6 +535,7 @@
       const route = routes[id];
       const label = document.createElement("span");
       label.textContent = route.origin + " → " + route.destination + " · " + usd(value);
+      if (colorMode === "louvain") label.textContent += " · " + communityOf(route.origin);
       if (dynamics.enabled) {
         label.textContent += " · velocidad ×" + number.format(flowSpeed(value)) +
           " · brillo " + number.format(100 * Math.min(1, glowLevel(value) * appearance.glow)) + " %";

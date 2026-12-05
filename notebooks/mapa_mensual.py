@@ -7,8 +7,10 @@ from pathlib import Path
 
 import folium
 import geopandas as gpd
+import networkx as nx
 import pandas as pd
 import pycountry
+import seaborn as sns
 from branca.element import MacroElement, Template
 from pyproj import Geod
 
@@ -53,6 +55,29 @@ def _trayectoria(origen, destino, geod):
         [[round(y, 4), round(x, 4)] for y, x in segment]
         for segment in segments
     ]
+
+
+def _comunidades_referencia(graphs, year):
+    """Louvain sobre comercio bilateral de un año, con peso logarítmico."""
+    network = nx.Graph()
+    for (y, _), graph in sorted(graphs.items()):
+        if y != year:
+            continue
+        for u, v, data in graph.edges(data=True):
+            usd = float(data["weight"])
+            if u != v and math.isfinite(usd) and usd > 0:
+                previous = network.get_edge_data(u, v, {}).get("usd", 0)
+                network.add_edge(u, v, usd=previous + usd)
+    for _, _, data in network.edges(data=True):
+        data["weight"] = math.log1p(data["usd"] / 1e6)
+
+    groups = nx.community.louvain_communities(network, seed=42) if network.size() else []
+    groups = sorted(groups, key=lambda group: (-len(group), min(group)))
+    names = [f"Comunidad {i}" for i in range(1, len(groups) + 1)]
+    membership = {iso: name for name, group in zip(names, groups) for iso in group}
+    colors = dict(zip(names, sns.color_palette("husl", len(groups)).as_hex()))
+    colors["Sin comunidad"] = "#777777"
+    return membership, colors
 
 
 def mapa_exportaciones_mensuales(
@@ -122,7 +147,7 @@ def mapa_exportaciones_mensuales(
     world_map = folium.Map(tiles=None, crs="EPSG3857", zoom_start=2, min_zoom=1,
                            prefer_canvas=True, zoom_snap=.25, zoom_control=False,
                            max_bounds=True, max_bounds_viscosity=1)
-    folium.GeoJson(
+    world_layer = folium.GeoJson(
         world,
         style_function=lambda feature: {
             "fillColor": colors[feature["properties"]["bloc"]],
@@ -136,6 +161,7 @@ def mapa_exportaciones_mensuales(
     animation.frames = frames
     animation.routes = routes
     animation.colors = colors
+    animation.world_layer_name = world_layer.get_name()
     animation.duration = segundos * 1000
     animation.appearance = {
         "glow": intensidad_luz, "balls": bolas_por_mes, "scale": grosor,
@@ -151,6 +177,12 @@ def mapa_exportaciones_mensuales(
         iso: getattr(pycountry.countries.get(alpha_3=iso), "name", iso)
         for iso in sorted(countries)
     }
+    if velocidad_por_valor:
+        reference_year = end[0]
+        membership, palette = _comunidades_referencia(graphs, reference_year)
+        animation.communities = {"year": reference_year, "membership": membership, "colors": palette}
+    else:
+        animation.communities = {}
     world_map.add_child(animation)
     figure = folium.Figure(height="680px")
     figure.add_child(world_map)
